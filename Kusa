@@ -1,0 +1,711 @@
+local Decimals = 4
+local Clock = os.clock()
+
+local library = loadstring(game:HttpGet("https://raw.githubusercontent.com/drillygzzly/Roblox-UI-Libs/main/1%20Tokyo%20Lib%20(FIXED)/Tokyo%20Lib%20Source.lua"))({
+    cheatname = "AhokHub",
+    gamename = "AhokHub",
+})
+
+library:init()
+
+local Window1  = library.NewWindow({
+    title = "AhokHub",
+    size = UDim2.new(0, 510, 0.6, 6)
+})
+
+local Tab1 = Window1:AddTab("  aimbot  ")
+local SettingsTab = library:CreateSettingsTab(Window1)
+local AhokHub = Tab1:AddSection("setting", 1)
+
+local player = game.Players.LocalPlayer
+local camera = workspace.CurrentCamera
+local runService = game:GetService("RunService")
+
+-- 状態変数
+local aiming = false
+local aimbotFovEnabled = false
+local aimbotFovSize = 100
+local smoothness = 1.0
+local predictionTime = 0.0
+local aimbotTeamCheckEnabled = true
+
+-- ESP設定
+local espEnabled = true
+local espSettings = {
+    Name = true,
+    Bone = true,
+    Head = true,
+    Distance = true,
+    TeamCheck = true,
+}
+local espObjects = {}
+
+local bones = {
+    {"Head", "UpperTorso"},
+    {"UpperTorso", "LowerTorso"},
+    {"LowerTorso", "LeftUpperLeg"},
+    {"LowerTorso", "RightUpperLeg"},
+    {"UpperTorso", "LeftUpperArm"},
+    {"UpperTorso", "RightUpperArm"},
+    {"LeftUpperArm", "LeftLowerArm"},
+    {"RightUpperArm", "RightLowerArm"},
+    {"LeftLowerArm", "LeftHand"},
+    {"RightLowerArm", "RightHand"},
+    {"LeftUpperLeg", "LeftLowerLeg"},
+    {"RightUpperLeg", "RightLowerLeg"},
+    {"LeftLowerLeg", "LeftFoot"},
+    {"RightLowerLeg", "RightFoot"},
+}
+
+-- ユーティリティ関数
+local function getScreenCenter()
+    local size = camera.ViewportSize
+    return Vector2.new(size.X / 2, size.Y / 2)
+end
+
+local function getScreenPosition(worldPos)
+    local screenPos, onScreen = camera:WorldToViewportPoint(worldPos)
+    if onScreen then
+        return Vector2.new(screenPos.X, screenPos.Y)
+    end
+    return nil
+end
+
+local function getPredictedPosition(part)
+    if predictionTime <= 0 then
+        return part.Position
+    end
+    local velocity = part.Velocity or Vector3.new()
+    return part.Position + velocity * predictionTime
+end
+
+local function getClosestEnemy()
+    local closest, shortestDist = nil, math.huge
+    local myRoot = player.Character and player.Character:FindFirstChild("Head")
+    if not myRoot then return nil end
+
+    for _, other in ipairs(game.Players:GetPlayers()) do
+        if other ~= player and other.Character and other.Character:FindFirstChild("Head") then
+            if aimbotTeamCheckEnabled and player.Team and other.Team and player.Team == other.Team then
+                continue
+            end
+            local dist = (other.Character.Head.Position - myRoot.Position).Magnitude
+            if dist < shortestDist then
+                shortestDist = dist
+                closest = other.Character.Head
+            end
+        end
+    end
+    return closest
+end
+
+local function getClosestEnemyInFov()
+    local closest, shortestDist = nil, math.huge
+    local myRoot = player.Character and player.Character:FindFirstChild("Head")
+    if not myRoot then return nil end
+    local screenCenter = getScreenCenter()
+
+    for _, other in ipairs(game.Players:GetPlayers()) do
+        if other ~= player and other.Character and other.Character:FindFirstChild("Head") then
+            if aimbotTeamCheckEnabled and player.Team and other.Team and player.Team == other.Team then
+                continue
+            end
+            local headPos = other.Character.Head.Position
+            local screenPos = getScreenPosition(headPos)
+            if screenPos and (screenPos - screenCenter).Magnitude <= aimbotFovSize then
+                local dist = (headPos - myRoot.Position).Magnitude
+                if dist < shortestDist then
+                    shortestDist = dist
+                    closest = other.Character.Head
+                end
+            end
+        end
+    end
+    return closest
+end
+
+-- Fov円描画
+local fovCircle = Drawing.new("Circle")
+fovCircle.Visible = false
+fovCircle.Color = Color3.new(1, 0, 0)
+fovCircle.Thickness = 2
+fovCircle.NumSides = 64
+fovCircle.Filled = false
+fovCircle.Transparency = 0.7
+
+-- Aimbot処理とFov円表示を1つのRenderSteppedで処理
+runService.RenderStepped:Connect(function(dt)
+    if aiming then
+        local target = aimbotFovEnabled and getClosestEnemyInFov() or getClosestEnemy()
+        if target then
+            local camPos = camera.CFrame.Position
+            local targetPos = getPredictedPosition(target)
+            local desiredCFrame = CFrame.new(camPos, targetPos)
+
+            if smoothness >= 1 then
+                camera.CFrame = desiredCFrame
+            else
+                camera.CFrame = camera.CFrame:Lerp(desiredCFrame, smoothness)
+            end
+        end
+    end
+
+    if aimbotFovEnabled then
+        local size = camera.ViewportSize
+        fovCircle.Position = Vector2.new(size.X / 2, size.Y / 2)
+        fovCircle.Radius = aimbotFovSize
+        fovCircle.Visible = true
+    else
+        fovCircle.Visible = false
+    end
+end)
+
+-- ESP描画オブジェクト作成
+local function createEspObjectsForPlayer(plr)
+    local objs = {}
+
+    objs.Name = Drawing.new("Text")
+    objs.Name.Center = true
+    objs.Name.Color = Color3.new(1,1,1)
+    objs.Name.Outline = true
+    objs.Name.OutlineColor = Color3.new(0,0,0)
+    objs.Name.Size = 18
+    objs.Name.Visible = false
+
+    objs.Bones = {}
+    for _, bonePair in ipairs(bones) do
+        local line = Drawing.new("Line")
+        line.Color = Color3.new(1,1,1)
+        line.Thickness = 2
+        line.Visible = false
+        table.insert(objs.Bones, {line = line, from = bonePair[1], to = bonePair[2]})
+    end
+
+    objs.Head = Drawing.new("Circle")
+    objs.Head.Color = Color3.new(0,0,1)
+    objs.Head.Thickness = 2
+    objs.Head.NumSides = 16
+    objs.Head.Filled = false
+    objs.Head.Transparency = 0.7
+    objs.Head.Visible = false
+
+    objs.Distance = Drawing.new("Text")
+    objs.Distance.Center = true
+    objs.Distance.Color = Color3.new(1,1,0)
+    objs.Distance.Outline = true
+    objs.Distance.OutlineColor = Color3.new(0,0,0)
+    objs.Distance.Size = 16
+    objs.Distance.Visible = false
+
+    return objs
+end
+
+local function removeEspObjectsForPlayer(plr)
+    local objs = espObjects[plr]
+    if not objs then return end
+
+    if objs.Name then objs.Name:Remove() end
+    if objs.Head then objs.Head:Remove() end
+    if objs.Distance then objs.Distance:Remove() end
+    if objs.Bones then
+        for _, boneLine in ipairs(objs.Bones) do
+            boneLine.line:Remove()
+        end
+    end
+    espObjects[plr] = nil
+end
+
+-- ESP更新関数
+local function updateEsp()
+    if not espEnabled then
+        for plr, objs in pairs(espObjects) do
+            if objs.Name then objs.Name.Visible = false end
+            if objs.Head then objs.Head.Visible = false end
+            if objs.Distance then objs.Distance.Visible = false end
+            if objs.Bones then
+                for _, boneLine in ipairs(objs.Bones) do
+                    boneLine.line.Visible = false
+                end
+            end
+        end
+        return
+    end
+
+    local size = camera.ViewportSize
+
+    -- 存在しないプレイヤーの描画削除
+    for plr, _ in pairs(espObjects) do
+        if not game.Players:FindFirstChild(plr.Name) then
+            removeEspObjectsForPlayer(plr)
+        end
+    end
+
+    for _, plr in ipairs(game.Players:GetPlayers()) do
+        if plr == player or not plr.Character or not plr.Character:FindFirstChild("Humanoid") or not plr.Character:FindFirstChild("HumanoidRootPart") then
+            removeEspObjectsForPlayer(plr)
+            continue
+        end
+
+        if espSettings.TeamCheck and player.Team and plr.Team and player.Team == plr.Team then
+            removeEspObjectsForPlayer(plr)
+            continue
+        end
+
+        if not espObjects[plr] then
+            espObjects[plr] = createEspObjectsForPlayer(plr)
+        end
+        local objs = espObjects[plr]
+
+        local rootPart = plr.Character.HumanoidRootPart
+        local rootPos, rootOnScreen = camera:WorldToViewportPoint(rootPart.Position)
+        local rootScreenPos = Vector2.new(rootPos.X, rootPos.Y)
+        local isOnScreen = rootOnScreen and rootScreenPos.X >= 0 and rootScreenPos.X <= size.X and rootScreenPos.Y >= 0 and rootScreenPos.Y <= size.Y
+
+        -- Name表示
+        if espSettings.Name and isOnScreen then
+            local head = plr.Character:FindFirstChild("Head")
+            if head then
+                local headPos, headOnScreen = camera:WorldToViewportPoint(head.Position)
+                if headOnScreen then
+                    objs.Name.Position = Vector2.new(headPos.X, headPos.Y - 20)
+                    objs.Name.Text = plr.Name
+                    objs.Name.Visible = true
+                else
+                    objs.Name.Visible = false
+                end
+            else
+                objs.Name.Visible = false
+            end
+        else
+            objs.Name.Visible = false
+        end
+
+        -- Bone表示
+        if espSettings.Bone then
+            for _, boneLine in ipairs(objs.Bones) do
+                local fromPart = plr.Character:FindFirstChild(boneLine.from)
+                local toPart = plr.Character:FindFirstChild(boneLine.to)
+                if fromPart and toPart then
+                    local fromPos, fromOnScreen = camera:WorldToViewportPoint(fromPart.Position)
+                    local toPos, toOnScreen = camera:WorldToViewportPoint(toPart.Position)
+                    if fromOnScreen and toOnScreen then
+                        boneLine.line.From = Vector2.new(fromPos.X, fromPos.Y)
+                        boneLine.line.To = Vector2.new(toPos.X, toPos.Y)
+                        boneLine.line.Visible = true
+                    else
+                        boneLine.line.Visible = false
+                    end
+                else
+                    boneLine.line.Visible = false
+                end
+            end
+        else
+            for _, boneLine in ipairs(objs.Bones) do
+                boneLine.line.Visible = false
+            end
+        end
+
+        -- Head円表示
+        if espSettings.Head and isOnScreen then
+            local head = plr.Character:FindFirstChild("Head")
+            if head then
+                local headPos, headOnScreen = camera:WorldToViewportPoint(head.Position)
+                if headOnScreen then
+                    objs.Head.Position = Vector2.new(headPos.X, headPos.Y)
+                    objs.Head.Radius = 10
+                    objs.Head.Visible = true
+                else
+                    objs.Head.Visible = false
+                end
+            else
+                objs.Head.Visible = false
+            end
+        else
+            objs.Head.Visible = false
+        end
+
+        -- Distance表示
+        if espSettings.Distance and isOnScreen then
+            local dist = (rootPart.Position - camera.CFrame.Position).Magnitude
+            objs.Distance.Position = rootScreenPos + Vector2.new(0, 20)
+            objs.Distance.Text = string.format("%.1f", dist) .. "m"
+            objs.Distance.Visible = true
+        else
+            objs.Distance.Visible = false
+        end
+    end
+end
+
+game.Players.PlayerRemoving:Connect(removeEspObjectsForPlayer)
+runService.RenderStepped:Connect(updateEsp)
+
+-- UIトグル設定
+AhokHub:AddToggle({
+    text = "aimbot",
+    state = false,
+    tooltip = "カメラを近くの敵に自動で向ける",
+    flag = "Toggle_1",
+    callback = function(v)
+        aiming = v
+        print("Aimbot状態:", v)
+    end
+}):AddBind({
+    text = "aimbot",
+    mode = "hold",
+    flag = "ToggleKey_1",
+    callback = function(v)
+        aiming = v
+        print("Aimbot状態:", v)
+    end
+})
+
+AhokHub:AddToggle({
+    text = "AimbotFov",
+    state = false,
+    tooltip = "Fov内の敵だけをAimする",
+    flag = "Toggle_Fov",
+    callback = function(v)
+        aimbotFovEnabled = v
+        print("AimbotFov状態:", v)
+    end
+})
+
+AhokHub:AddToggle({
+    text = "Aimbot Team Check",
+    state = aimbotTeamCheckEnabled,
+    tooltip = "同じチームのプレイヤーをAimしない",
+    flag = "Toggle_AimbotTeamCheck",
+    callback = function(v)
+        aimbotTeamCheckEnabled = v
+        print("Aimbot Team Check:", v)
+    end
+})
+
+AhokHub:AddSlider({
+    text = "Fov Size",
+    min = 50,
+    max = 500,
+    value = aimbotFovSize,
+    decimals = 0,
+    flag = "Slider_FovSize",
+    callback = function(v)
+        aimbotFovSize = v
+        print("Fovサイズ:", v)
+    end
+})
+
+AhokHub:AddSlider({
+    text = "Smoothness",
+    min = 0.01,
+    max = 1,
+    value = smoothness,
+    decimals = 2,
+    flag = "Slider_Smoothness",
+    callback = function(v)
+        smoothness = v
+        print("Smoothness:", v)
+    end
+})
+
+AhokHub:AddSlider({
+    text = "Prediction (%)",
+    min = 0,
+    max = 100,
+    value = predictionTime * 100,
+    decimals = 0,
+    flag = "Slider_Prediction",
+    callback = function(v)
+        predictionTime = v / 100
+        print(string.format("Prediction set to %.2f seconds (%.0f%%)", predictionTime, v))
+    end
+})
+
+local Tab2 = Window1:AddTab("  ESP  ")
+local espMainSection = Tab2:AddSection("ESP Main", 1)
+espMainSection:AddToggle({
+    text = "Enable ESP",
+    state = espEnabled,
+    flag = "ESP_Enable",
+    callback = function(v)
+        espEnabled = v
+        print("ESP Enabled:", v)
+        if not espEnabled then
+            for plr, objs in pairs(espObjects) do
+                if objs.Name then objs.Name.Visible = false end
+                if objs.Head then objs.Head.Visible = false end
+                if objs.Distance then objs.Distance.Visible = false end
+                if objs.Bones then
+                    for _, boneLine in ipairs(objs.Bones) do
+                        boneLine.line.Visible = false
+                    end
+                end
+            end
+        end
+    end
+})
+
+local espSection = Tab2:AddSection("ESP Settings", 1)
+espSection:AddToggle({text = "Name", state = espSettings.Name, flag = "ESP_Name", callback = function(v) espSettings.Name = v end})
+espSection:AddToggle({text = "Bone", state = espSettings.Bone, flag = "ESP_Bone", callback = function(v) espSettings.Bone = v end})
+espSection:AddToggle({text = "Head", state = espSettings.Head, flag = "ESP_Head", callback = function(v) espSettings.Head = v end})
+espSection:AddToggle({text = "Distance", state = espSettings.Distance, flag = "ESP_Distance", callback = function(v) espSettings.Distance = v end})
+espSection:AddToggle({text = "Team Check", state = espSettings.TeamCheck, flag = "ESP_TeamCheck", callback = function(v) espSettings.TeamCheck = v print("Team Check:", v) end})
+
+
+local RunService = game:GetService("RunService")
+local Players = game:GetService("Players")
+local player = Players.LocalPlayer
+
+-- Tab3とセクション作成
+local Tab3 = Window1:AddTab("  Hitbox Visualizer  ")
+local hitboxSection = Tab3:AddSection("Hitbox Visualization Settings", 1)
+
+-- 初期設定値
+local hitboxSize = Vector3.new(4, 6, 2)
+local hitboxTransparency = 0.5
+local hitboxColor = BrickColor.new("Bright red")
+local visualizerEnabled = false -- 初期はオフ
+local extendedHitboxes = {}
+local visualHitboxes = {}
+
+
+
+
+-- 拡張Hitbox作成・更新関数
+local function createOrUpdateExtendedHitboxes(character)
+    if not character then return end
+    local rootPart = character:FindFirstChild("HumanoidRootPart")
+    if not rootPart then return end
+
+    local data = extendedHitboxes[character]
+    if not data then
+        data = {}
+
+        -- 銃判定用Hitbox
+        local gunHitbox = Instance.new("Part")
+        gunHitbox.Name = "GunHitboxExtender"
+        gunHitbox.Anchored = true
+        gunHitbox.CanCollide = false
+        gunHitbox.Material = Enum.Material.Neon
+        gunHitbox.BrickColor = gunHitboxColor
+        gunHitbox.Transparency = gunHitboxTransparency
+        gunHitbox.Parent = workspace
+
+        -- 殴り判定用Hitbox
+        local meleeHitbox = Instance.new("Part")
+        meleeHitbox.Name = "MeleeHitboxExtender"
+        meleeHitbox.Anchored = true
+        meleeHitbox.CanCollide = false
+        meleeHitbox.Material = Enum.Material.Neon
+        meleeHitbox.BrickColor = meleeHitboxColor
+        meleeHitbox.Transparency = meleeHitboxTransparency
+        meleeHitbox.Parent = workspace
+
+        data.gunHitbox = gunHitbox
+        data.meleeHitbox = meleeHitbox
+        extendedHitboxes[character] = data
+    end
+
+    -- 位置・サイズ更新
+    data.gunHitbox.Size = gunHitboxSize
+    data.gunHitbox.CFrame = rootPart.CFrame
+
+    data.meleeHitbox.Size = meleeHitboxSize
+    data.meleeHitbox.CFrame = rootPart.CFrame
+end
+
+-- 拡張Hitbox削除関数
+local function removeExtendedHitboxes(character)
+    local data = extendedHitboxes[character]
+    if data then
+        if data.gunHitbox then
+            data.gunHitbox:Destroy()
+        end
+        if data.meleeHitbox then
+            data.meleeHitbox:Destroy()
+        end
+        extendedHitboxes[character] = nil
+    end
+end
+
+-- 全拡張Hitbox削除
+local function removeAllExtendedHitboxes()
+    for character, _ in pairs(extendedHitboxes) do
+        removeExtendedHitboxes(character)
+    end
+end
+
+-- プレイヤー退室時に拡張Hitbox削除
+Players.PlayerRemoving:Connect(function(leavingPlayer)
+    if leavingPlayer.Character then
+        removeExtendedHitboxes(leavingPlayer.Character)
+    end
+end)
+
+-- 毎フレーム更新（拡張Hitboxが有効なときのみ）
+RunService.RenderStepped:Connect(function()
+    if not extendedHitboxEnabled then
+        removeAllExtendedHitboxes()
+        return
+    end
+
+    for _, plr in pairs(Players:GetPlayers()) do
+        if plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") then
+            createOrUpdateExtendedHitboxes(plr.Character)
+        else
+            removeExtendedHitboxes(plr.Character)
+        end
+    end
+end)
+
+
+
+-- Hitbox作成・更新関数
+local function createOrUpdateVisualHitbox(character)
+    if not character then return end
+    local rootPart = character:FindFirstChild("HumanoidRootPart")
+    if not rootPart then return end
+
+    local hitbox = visualHitboxes[character]
+    if not hitbox then
+        hitbox = Instance.new("Part")
+        hitbox.Name = "VisualHitbox"
+        hitbox.Anchored = true
+        hitbox.CanCollide = false
+        hitbox.Material = Enum.Material.Neon
+        hitbox.BrickColor = hitboxColor
+        hitbox.Transparency = hitboxTransparency
+        hitbox.Parent = workspace
+        visualHitboxes[character] = hitbox
+    end
+
+    hitbox.Size = hitboxSize
+    hitbox.CFrame = rootPart.CFrame
+end
+
+-- Hitbox削除関数
+local function removeVisualHitbox(character)
+    local hitbox = visualHitboxes[character]
+    if hitbox then
+        hitbox:Destroy()
+        visualHitboxes[character] = nil
+    end
+end
+
+-- 全Hitbox削除関数
+local function removeAllVisualHitboxes()
+    for character, hitbox in pairs(visualHitboxes) do
+        if hitbox then
+            hitbox:Destroy()
+        end
+    end
+    visualHitboxes = {}
+end
+
+-- UIトグル追加
+hitboxSection:AddToggle({
+    text = "Enable Visualizer",
+    flag = "EnableVisualizer",
+    value = visualizerEnabled,
+    callback = function(state)
+        visualizerEnabled = state
+        if not visualizerEnabled then
+            removeAllVisualHitboxes()
+        end
+    end
+})
+
+-- UIスライダー追加
+hitboxSection:AddSlider({
+    text = "Hitbox Size X",
+    min = 1,
+    max = 10,
+    value = hitboxSize.X,
+    decimals = 1,
+    flag = "HitboxSizeX",
+    callback = function(v)
+        hitboxSize = Vector3.new(v, hitboxSize.Y, hitboxSize.Z)
+    end
+})
+
+hitboxSection:AddSlider({
+    text = "Hitbox Size Y",
+    min = 1,
+    max = 15,
+    value = hitboxSize.Y,
+    decimals = 1,
+    flag = "HitboxSizeY",
+    callback = function(v)
+        hitboxSize = Vector3.new(hitboxSize.X, v, hitboxSize.Z)
+    end
+})
+
+hitboxSection:AddSlider({
+    text = "Hitbox Size Z",
+    min = 1,
+    max = 10,
+    value = hitboxSize.Z,
+    decimals = 1,
+    flag = "HitboxSizeZ",
+    callback = function(v)
+        hitboxSize = Vector3.new(hitboxSize.X, hitboxSize.Y, v)
+    end
+})
+
+hitboxSection:AddSlider({
+    text = "Hitbox Transparency (%)",
+    min = 0,
+    max = 100,
+    value = hitboxTransparency * 100,
+    decimals = 0,
+    flag = "HitboxTransparency",
+    callback = function(v)
+        hitboxTransparency = v / 100
+        for _, hitbox in pairs(visualHitboxes) do
+            hitbox.Transparency = hitboxTransparency
+        end
+    end
+})
+-- Tab3にトグル追加
+hitboxSection:AddToggle({
+    text = "Extended Hitboxes (Gun & Melee)",
+    flag = "ExtendedHitboxesToggle",
+    value = extendedHitboxEnabled,
+    callback = function(state)
+        extendedHitboxEnabled = state
+        if not extendedHitboxEnabled then
+            removeAllExtendedHitboxes()
+            print("[Hitbox Extender] Disabled")
+        else
+            print("[Hitbox Extender] Enabled")
+        end
+    end
+})
+-- 毎フレーム更新
+RunService.RenderStepped:Connect(function()
+    if not visualizerEnabled then
+        -- オフならHitboxを消す（念のため）
+        removeAllVisualHitboxes()
+        return
+    end
+
+    for _, plr in pairs(Players:GetPlayers()) do
+        if plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") then
+            createOrUpdateVisualHitbox(plr.Character)
+        else
+            removeVisualHitbox(plr.Character)
+        end
+    end
+end)
+
+-- 退室時のHitbox削除
+Players.PlayerRemoving:Connect(function(leavingPlayer)
+    if leavingPlayer.Character then
+        removeVisualHitbox(leavingPlayer.Character)
+    end
+end)
+
+-- ロード完了通知
+
+local Time = string.format("%."..Decimals.."f", os.clock() - Clock)
+library:SendNotification("Loaded In "..Time, 6)
